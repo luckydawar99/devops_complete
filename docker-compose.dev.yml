@@ -1,0 +1,32 @@
+# Development override:  docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
+# Mounts ./src into the container and restarts Node on every save (nodemon). Also exposes DB ports to localhost.
+services:
+  user-service:
+    build: { target: dev }
+    image: devops-lab/user-service:dev
+    environment: { LOG_LEVEL: debug }
+    volumes: ["./services/user-service/src:/app/src"]
+  order-service:
+    build: { target: dev }
+    image: devops-lab/order-service:dev
+    environment: { LOG_LEVEL: debug }
+    volumes: ["./services/order-service/src:/app/src"]
+  payment-service:
+    build: { target: dev }
+    image: devops-lab/payment-service:dev
+    environment: { LOG_LEVEL: debug }
+    volumes: ["./services/payment-service/src:/app/src"]
+  admin-service:
+    build: { target: dev }
+    image: devops-lab/admin-service:dev
+    environment: { LOG_LEVEL: debug }
+    volumes: ["./services/admin-service/src:/app/src"]
+  worker:
+    build: { target: dev }
+    image: devops-lab/worker:dev
+    environment: { LOG_LEVEL: debug }
+    volumes: ["./services/worker/src:/app/src"]
+  mongo:
+    ports: ["127.0.0.1:27017:27017"]
+  redis:
+    ports: ["127.0.0.1:6379:6379"]

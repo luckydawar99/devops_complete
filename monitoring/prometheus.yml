@@ -1,0 +1,18 @@
+global:
+  scrape_interval: 10s
+scrape_configs:
+  - job_name: user-service
+    static_configs: [{ targets: ['user-service:3001'] }]
+  - job_name: order-service
+    static_configs: [{ targets: ['order-service:3002'] }]
+  - job_name: payment-service
+    static_configs: [{ targets: ['payment-service:3003'] }]
+  - job_name: admin-service
+    static_configs: [{ targets: ['admin-service:3005'] }]
+  - job_name: worker
+    dns_sd_configs:            # finds every replica of the worker when you scale it
+      - names: ['worker']
+        type: A
+        port: 3004
+  - job_name: prometheus
+    static_configs: [{ targets: ['localhost:9090'] }]

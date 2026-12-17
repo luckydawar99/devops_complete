@@ -1,0 +1,448 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>DevOps Lab shop</title>
+    <style>
+      body {
+        font-family: system-ui, sans-serif;
+        max-width: 960px;
+        margin: 1.5rem auto;
+        padding: 0 1rem;
+        color: #1b2733;
+      }
+      h1,
+      h2 {
+        font-size: 1.3rem;
+      }
+      header {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 1rem;
+        flex-wrap: wrap;
+      }
+      input,
+      button,
+      select {
+        font: inherit;
+        padding: 0.45rem 0.7rem;
+        margin: 0.15rem 0;
+      }
+      button {
+        background: #12766c;
+        color: #fff;
+        border: 0;
+        border-radius: 6px;
+        cursor: pointer;
+      }
+      button:disabled {
+        opacity: 0.5;
+      }
+      button.ghost {
+        background: #e7edf2;
+        color: #1b2733;
+      }
+      .grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+        gap: 1rem;
+        margin-top: 1rem;
+      }
+      .card {
+        border: 1px solid #dbe4ec;
+        border-radius: 10px;
+        padding: 1rem;
+        display: flex;
+        flex-direction: column;
+        gap: 0.4rem;
+      }
+      .card b {
+        font-size: 1.05rem;
+      }
+      .price {
+        font-weight: 700;
+        color: #12766c;
+      }
+      .desc {
+        color: #5b6b78;
+        font-size: 0.9rem;
+        flex: 1;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        margin-top: 0.5rem;
+      }
+      td,
+      th {
+        padding: 0.4rem 0.5rem;
+        border-bottom: 1px solid #e7edf2;
+        text-align: left;
+      }
+      pre {
+        background: #0f1720;
+        color: #e9b872;
+        padding: 0.8rem;
+        border-radius: 6px;
+        white-space: pre-wrap;
+        min-height: 4rem;
+        max-height: 18rem;
+        overflow: auto;
+      }
+      dialog {
+        border: 1px solid #dbe4ec;
+        border-radius: 10px;
+        padding: 1.2rem;
+        max-width: 30rem;
+        width: 90%;
+      }
+      .row {
+        display: flex;
+        gap: 0.4rem;
+        align-items: center;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>
+        DevOps Lab shop
+        <span style="font-weight: 400; font-size: 0.85rem; color: #5b6b78"
+          >(products &rarr; detail &rarr; cart &rarr; order)</span
+        >
+      </h1>
+      <div class="row">
+        <input id="email" placeholder="email" style="width: 12rem" /><input
+          id="password"
+          type="password"
+          placeholder="password"
+          style="width: 9rem"
+        />
+        <button id="login">Login</button
+        ><button id="register" class="ghost">Register</button
+        ><button id="logout" class="ghost" disabled>Logout</button>
+      </div>
+    </header>
+
+    <h2>Products <button id="reload" class="ghost">refresh</button></h2>
+    <div id="products" class="grid"></div>
+
+    <h2>Cart</h2>
+    <button id="loadCart" class="ghost">load cart</button>
+    <div id="cart"></div>
+    <div class="row" style="margin-top: 0.6rem">
+      <button id="clearCart" class="ghost">clear cart</button
+      ><button id="checkout" disabled>Checkout (place order)</button>
+    </div>
+
+    <h2>Order</h2>
+    <pre id="log">
+login first, then browse products and add them to your cart</pre
+    >
+
+    <dialog id="detail">
+      <div id="detailBody"></div>
+      <div class="row" style="margin-top: 0.8rem">
+        <button id="detailAdd">Add to cart</button
+        ><button id="detailClose" class="ghost">close</button>
+      </div>
+    </dialog>
+
+    <script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+    <script>
+      const $ = (id) => document.getElementById(id);
+      const log = (m) => {
+        $("log").textContent = m + "\n" + $("log").textContent;
+      };
+      let token = localStorage.getItem("shop_token") || "";
+      let cart = { items: [], total: 0 };
+      const api = async (path, opts = {}) => {
+        const r = await fetch(path, {
+          ...opts,
+          headers: {
+            "content-type": "application/json",
+            ...(token ? { authorization: "Bearer " + token } : {}),
+          },
+        });
+        const body = await r.json().catch(() => ({}));
+        return { status: r.status, body };
+      };
+      const setToken = (t) => {
+        token = t || "";
+        t
+          ? localStorage.setItem("shop_token", t)
+          : localStorage.removeItem("shop_token");
+        $("logout").disabled = !t;
+      };
+
+      async function loadProducts() {
+        const { status, body } = await api("/api/products");
+        if (status !== 200)
+          return log("products failed: " + status + " " + JSON.stringify(body));
+        const grid = $("products");
+        grid.innerHTML = "";
+        if (!Array.isArray(body) || !body.length) {
+          grid.textContent =
+            "no active products yet: an admin must add some at /api/admin/products (see scripts/test-admin-flow)";
+          return;
+        }
+        for (const p of body) {
+          const card = document.createElement("div");
+          card.className = "card";
+          card.innerHTML =
+            '<b></b><span class="price"></span><span class="desc"></span>';
+          card.querySelector("b").textContent = p.name;
+          card.querySelector(".price").textContent =
+            "Rs " +
+            p.price +
+            (p.stock !== undefined ? " - stock " + p.stock : "");
+          card.querySelector(".desc").textContent = p.description || "";
+          const row = document.createElement("div");
+          row.className = "row";
+          const detail = document.createElement("button");
+          detail.className = "ghost";
+          detail.textContent = "Details";
+          detail.onclick = () => openDetail(p.id);
+          const add = document.createElement("button");
+          add.textContent = "Add to cart";
+          add.onclick = () => addToCart(p, 1);
+          row.append(detail, add);
+          card.append(row);
+          grid.append(card);
+        }
+        log("loaded " + body.length + " products");
+      }
+
+      let detailProduct = null;
+      async function openDetail(id) {
+        const { status, body } = await api("/api/products/" + id);
+        if (status !== 200) return log("detail failed: " + status);
+        detailProduct = body;
+        $("detailBody").innerHTML = "";
+        const b = document.createElement("div");
+        b.innerHTML =
+          '<b style="font-size:1.1rem"></b><p></p><ul style="color:#5b6b78;font-size:.9rem"></ul>';
+        b.querySelector("b").textContent = body.name;
+        b.querySelector("p").textContent =
+          "Rs " +
+          body.price +
+          (body.stock !== undefined ? " - stock " + body.stock : "");
+        const ul = b.querySelector("ul");
+        ul.innerHTML =
+          "<li>product id: " +
+          body.id +
+          "</li><li>active: " +
+          !!body.active +
+          "</li><li>updated: " +
+          (body.updatedAt || "") +
+          "</li>";
+        const desc = document.createElement("p");
+        desc.textContent = body.description || "(no description)";
+        b.append(desc);
+        $("detailBody").append(b);
+        $("detail").showModal();
+      }
+      $("detailClose").onclick = () => $("detail").close();
+      $("detailAdd").onclick = () => {
+        $("detail").close();
+        detailProduct && addToCart(detailProduct, 1);
+      };
+
+      async function addToCart(p, qty) {
+        if (!token) return log("please login first (cart needs your JWT)");
+        const { status, body } = await api("/api/users/me/cart/items", {
+          method: "POST",
+          body: JSON.stringify({
+            productId: p.id,
+            name: p.name,
+            price: p.price,
+            qty,
+          }),
+        });
+        if (status !== 201 && status !== 200)
+          return log(
+            "add to cart failed: " + status + " " + JSON.stringify(body),
+          );
+        cart = body;
+        renderCart();
+        log("cart: " + body.count + " line(s), total Rs " + body.total);
+      }
+
+      async function loadCart() {
+        if (!token) return log("login first");
+        const { status, body } = await api("/api/users/me/cart");
+        if (status !== 200)
+          return log("cart failed: " + status + " " + JSON.stringify(body));
+        cart = body;
+        renderCart();
+      }
+
+      function renderCart() {
+        const box = $("cart");
+        box.innerHTML = "";
+        if (!cart.items.length) {
+          box.textContent = "cart is empty";
+          $("checkout").disabled = true;
+          return;
+        }
+        const table = document.createElement("table");
+        table.innerHTML =
+          "<tr><th>product</th><th>price</th><th>qty</th><th>line</th><th></th></tr>";
+        for (const it of cart.items) {
+          const tr = document.createElement("tr");
+          tr.innerHTML = "<td></td><td></td><td></td><td></td><td></td>";
+          tr.children[0].textContent = it.name;
+          tr.children[1].textContent = "Rs " + it.price;
+          const qtyCell = tr.children[2];
+          for (const [label, delta] of [
+            ["-", -1],
+            ["+", 1],
+          ]) {
+            const b = document.createElement("button");
+            b.className = "ghost";
+            b.textContent = label;
+            b.style.marginRight = ".25rem";
+            b.onclick = () => setQty(it.productId, it.qty + delta);
+            qtyCell.append(b);
+          }
+          const span = document.createElement("span");
+          span.textContent = " " + it.qty + " ";
+          qtyCell.append(span);
+          tr.children[3].textContent = "Rs " + it.qty * it.price;
+          const rm = document.createElement("button");
+          rm.className = "ghost";
+          rm.textContent = "remove";
+          rm.onclick = () => removeItem(it.productId);
+          tr.children[4].append(rm);
+          table.append(tr);
+        }
+        box.append(table);
+        const total = document.createElement("p");
+        total.innerHTML = "<b>cart total: Rs </b>";
+        total.append(String(cart.total));
+        box.append(total);
+        $("checkout").disabled = false;
+      }
+
+      async function setQty(productId, qty) {
+        const { status, body } = await api(
+          "/api/users/me/cart/items/" + productId,
+          { method: "PATCH", body: JSON.stringify({ qty: Math.max(qty, 0) }) },
+        );
+        if (status !== 200) return log("update qty failed: " + status);
+        cart = body;
+        renderCart();
+      }
+      async function removeItem(productId) {
+        const { status, body } = await api(
+          "/api/users/me/cart/items/" + productId,
+          { method: "DELETE" },
+        );
+        if (status !== 200) return log("remove failed: " + status);
+        cart = body;
+        renderCart();
+      }
+      $("clearCart").onclick = async () => {
+        const { status, body } = await api("/api/users/me/cart", {
+          method: "DELETE",
+        });
+        if (status !== 200) return log("clear failed: " + status);
+        cart = body;
+        renderCart();
+      };
+
+      async function login(register) {
+        const email = $("email").value.trim(),
+          password = $("password").value;
+        if (!email || !password) return log("enter email and password");
+        if (register) {
+          const r = await api("/api/users/register", {
+            method: "POST",
+            body: JSON.stringify({ name: "Shop User", email, password }),
+          });
+          if (r.status !== 201 && r.status !== 409)
+            return log(
+              "register failed: " + r.status + " " + JSON.stringify(r.body),
+            );
+        }
+        const { status, body } = await api("/api/users/login", {
+          method: "POST",
+          body: JSON.stringify({ email, password }),
+        });
+        if (status !== 200 || !body.token)
+          return log("login failed: " + status + " " + JSON.stringify(body));
+        setToken(body.token);
+        log("logged in as " + email);
+        loadCart();
+      }
+      $("login").onclick = () => login(false);
+      $("register").onclick = () => login(true);
+      $("logout").onclick = () => {
+        setToken("");
+        cart = { items: [], total: 0 };
+        renderCart();
+        log("logged out");
+      };
+      $("reload").onclick = loadProducts;
+      $("loadCart").onclick = loadCart;
+
+      async function pollOrder(orderId) {
+        for (let i = 0; i < 15; i++) {
+          const { body } = await api("/api/orders/" + orderId);
+          log("order status: " + body.status);
+          if (body.status !== "PENDING") return body.status;
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+        return "PENDING";
+      }
+
+      $("checkout").onclick = async () => {
+        if (!token || !cart.items.length) return log("cart is empty");
+        const { status, body } = await api("/api/orders/from-cart", {
+          method: "POST",
+        });
+        if (status !== 201)
+          return log("checkout failed: " + status + " " + JSON.stringify(body));
+        log(
+          "order " +
+            body.orderId +
+            " placed, total Rs " +
+            body.order.total +
+            ", provider " +
+            body.payment.provider,
+        );
+        cart = { items: [], total: 0 };
+        renderCart(); // order-service already cleared the server-side cart
+        const rz = body.payment && body.payment.razorpay;
+        if (rz) {
+          new Razorpay({
+            key: rz.keyId,
+            order_id: rz.orderId,
+            amount: rz.amount,
+            currency: rz.currency,
+            name: "DevOps Lab shop",
+            handler: async (resp) => {
+              log("checkout success, verifying on server...");
+              const v = await api("/api/payments/verify", {
+                method: "POST",
+                body: JSON.stringify(resp),
+              });
+              log("verify -> " + v.status + " " + JSON.stringify(v.body));
+              await pollOrder(body.orderId);
+            },
+            modal: {
+              ondismiss: () =>
+                log("payment window closed, order stays PENDING"),
+            },
+          }).open();
+        } else {
+          await pollOrder(body.orderId); // simulated provider: worker finishes it in ~2s
+        }
+      };
+
+      loadProducts();
+    </script>
+  </body>
+</html>

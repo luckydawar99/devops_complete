@@ -1,0 +1,356 @@
+{
+  "info": {
+    "name": "DevOps Lab - Shop Flow (users, catalog, cart, orders, payments, admin)",
+    "_postman_id": "b7a2f3c1-0000-4a10-9f21-devopslab0001",
+    "description": "Flow-wise collection for the devops-lab microservices stack. Start the stack first (docker compose up -d --build), then run folders top to bottom: Admin catalog -> User login -> Products -> Cart -> Orders/Payments -> Monitoring. Login requests save tokens automatically into collection variables (admin_token, token). Requests that create data save product_id, order_id, payment_id for the requests that follow. Change the user_email variable before re-running register (409 just means already registered). Razorpay verify/webhook requests only make sense with PAYMENT_PROVIDER=razorpay and real checkout values (use the /shop/ page or checkout page to get them, or scripts/fake-razorpay-webhook.sh).",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    { "key": "base_url", "value": "http://localhost:8080" },
+    { "key": "prometheus_base", "value": "http://localhost:9090" },
+    { "key": "grafana_base", "value": "http://localhost:3000" },
+    { "key": "admin_email", "value": "admin@gmail.com" },
+    { "key": "admin_password", "value": "admin@123" },
+    { "key": "user_email", "value": "postman.user@example.com" },
+    { "key": "user_password", "value": "password123" },
+    { "key": "admin_token", "value": "" },
+    { "key": "token", "value": "" },
+    { "key": "product_name", "value": "Mechanical Keyboard" },
+    { "key": "product_description", "value": "87 keys, red switches" },
+    { "key": "product_price", "value": "1499.5" },
+    { "key": "product_stock", "value": "25" },
+    { "key": "product_id", "value": "" },
+    { "key": "order_id", "value": "" },
+    { "key": "payment_id", "value": "" },
+    { "key": "rzp_order_id", "value": "" },
+    { "key": "rzp_payment_id", "value": "" },
+    { "key": "rzp_signature", "value": "" }
+  ],
+  "item": [
+    {
+      "name": "0) Health & gateway",
+      "item": [
+        {
+          "name": "gateway health",
+          "request": { "method": "GET", "url": "{{base_url}}/health" },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('gateway healthy', () => pm.response.to.have.status(200));" ] } } ]
+        },
+        {
+          "name": "gateway routes",
+          "request": { "method": "GET", "url": "{{base_url}}/" },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('routes listed', () => pm.expect(pm.response.json().routes.length >= 5).to.be.true);" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "1) Admin - login & product catalog",
+      "item": [
+        {
+          "name": "admin register (only while no admin exists)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/admin/register",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Lab Admin\",\n  \"email\": \"{{admin_email}}\",\n  \"password\": \"{{admin_password}}\"\n}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('created or already exists', () => [200, 201, 403].includes(pm.response.code));" ] } } ]
+        },
+        {
+          "name": "admin login (saves admin_token)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/admin/login",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{admin_email}}\",\n  \"password\": \"{{admin_password}}\"\n}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('admin logged in', () => pm.response.to.have.status(200));", "pm.collectionVariables.set('admin_token', pm.response.json().token);" ] } } ]
+        },
+        {
+          "name": "admin profile",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/admin/me",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{admin_token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('profile ok', () => pm.response.to.have.status(200));" ] } } ]
+        },
+        {
+          "name": "create product (saves product_id/price)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/admin/products",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{admin_token}}", "type": "string" } ] },
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"{{product_name}}\",\n  \"description\": \"{{product_description}}\",\n  \"price\": {{product_price}},\n  \"stock\": {{product_stock}}\n}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('product created', () => pm.response.to.have.status(201));", "const j = pm.response.json();", "pm.collectionVariables.set('product_id', j.id);", "pm.collectionVariables.set('product_name', j.name);", "pm.collectionVariables.set('product_price', j.price);" ] } } ]
+        },
+        {
+          "name": "admin product listing (all products)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/admin/products",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{admin_token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('list ok', () => pm.response.to.have.status(200));" ] } } ]
+        },
+        {
+          "name": "update product",
+          "request": {
+            "method": "PATCH",
+            "url": "{{base_url}}/api/admin/products/{{product_id}}",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{admin_token}}", "type": "string" } ] },
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"{{product_name}}\",\n  \"description\": \"{{product_description}}\",\n  \"price\": {{product_price}},\n  \"stock\": 12,\n  \"active\": true\n}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('updated', () => pm.response.to.have.status(200));" ] } } ]
+        },
+        {
+          "name": "admin dashboard stats",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/admin/stats",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{admin_token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('stats ok', () => pm.response.to.have.status(200));", "console.log(pm.response.json());" ] } } ]
+        },
+        {
+          "name": "delete product (run last in this folder)",
+          "request": {
+            "method": "DELETE",
+            "url": "{{base_url}}/api/admin/products/{{product_id}}",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{admin_token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('deleted', () => pm.response.to.have.status(200));" ] } } ]
+        },
+        {
+          "name": "admin endpoints reject a user token (expect 403)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/admin/products",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('user token forbidden', () => pm.response.to.have.status(403));" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "2) User - register / login / profile",
+      "item": [
+        {
+          "name": "register user (change user_email before re-running)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/users/register",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Postman User\",\n  \"email\": \"{{user_email}}\",\n  \"password\": \"{{user_password}}\"\n}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('created or already registered', () => [201, 409].includes(pm.response.code));" ] } } ]
+        },
+        {
+          "name": "login user (saves token)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/users/login",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "body": { "mode": "raw", "raw": "{\n  \"email\": \"{{user_email}}\",\n  \"password\": \"{{user_password}}\"\n}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('logged in', () => pm.response.to.have.status(200));", "pm.collectionVariables.set('token', pm.response.json().token);" ] } } ]
+        },
+        {
+          "name": "my profile (X-Cache: MISS then HIT)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/users/me",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('profile ok', () => pm.response.to.have.status(200));", "console.log('X-Cache:', pm.response.headers.get('X-Cache'));" ] } } ]
+        },
+        {
+          "name": "update my name (cache invalidation)",
+          "request": {
+            "method": "PATCH",
+            "url": "{{base_url}}/api/users/me",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] },
+            "body": { "mode": "raw", "raw": "{\n  \"name\": \"Postman User Renamed\"\n}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('updated', () => pm.response.to.have.status(200));" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "3) Products - customer browse (public)",
+      "item": [
+        {
+          "name": "product list (public, X-Cache MISS/HIT)",
+          "request": { "method": "GET", "url": "{{base_url}}/api/products" },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('list ok', () => pm.response.to.have.status(200));", "const j = pm.response.json();", "if (Array.isArray(j) && j[0]) { pm.collectionVariables.set('product_id', j[0].id); pm.collectionVariables.set('product_name', j[0].name); pm.collectionVariables.set('product_price', j[0].price); }", "console.log('X-Cache:', pm.response.headers.get('X-Cache'));" ] } } ]
+        },
+        {
+          "name": "product detail by id",
+          "request": { "method": "GET", "url": "{{base_url}}/api/products/{{product_id}}" },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('detail ok', () => pm.response.to.have.status(200));" ] } } ]
+        },
+        {
+          "name": "detail of unknown id (expect 400)",
+          "request": { "method": "GET", "url": "{{base_url}}/api/products/not-an-objectid" },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('validation works', () => pm.response.to.have.status(400));" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "4) Cart (logged-in user)",
+      "item": [
+        {
+          "name": "add product to cart",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/users/me/cart/items",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] },
+            "body": { "mode": "raw", "raw": "{\n  \"productId\": \"{{product_id}}\",\n  \"name\": \"{{product_name}}\",\n  \"price\": {{product_price}},\n  \"qty\": 1\n}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('added', () => [200, 201].includes(pm.response.code));" ] } } ]
+        },
+        {
+          "name": "read cart",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/users/me/cart",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('cart ok', () => pm.response.to.have.status(200));", "console.log(pm.response.json());" ] } } ]
+        },
+        {
+          "name": "change quantity",
+          "request": {
+            "method": "PATCH",
+            "url": "{{base_url}}/api/users/me/cart/items/{{product_id}}",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] },
+            "body": { "mode": "raw", "raw": "{\n  \"qty\": 2\n}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('qty updated', () => pm.response.to.have.status(200));" ] } } ]
+        },
+        {
+          "name": "cart without token (expect 401)",
+          "request": { "method": "GET", "url": "{{base_url}}/api/users/me/cart" },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('auth required', () => pm.response.to.have.status(401));" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "5) Orders & payments",
+      "item": [
+        {
+          "name": "checkout from cart (saves order_id)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/orders/from-cart",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] },
+            "body": { "mode": "raw", "raw": "{}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('order placed', () => pm.response.to.have.status(201));", "const j = pm.response.json();", "pm.collectionVariables.set('order_id', j.orderId);", "const rz = j.payment && j.payment.razorpay;", "if (rz) { pm.collectionVariables.set('rzp_order_id', rz.orderId); }" ] } } ]
+        },
+        {
+          "name": "cart is empty after checkout",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/users/me/cart",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('cart emptied', () => pm.response.json().count === 0);" ] } } ]
+        },
+        {
+          "name": "order status (run until not PENDING)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/orders/{{order_id}}",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('order found', () => pm.response.to.have.status(200));", "console.log('status:', pm.response.json().status);" ] } } ]
+        },
+        {
+          "name": "my orders",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/orders",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('list ok', () => pm.response.to.have.status(200));" ] } } ]
+        },
+        {
+          "name": "manual order with raw items (also saves order_id)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/orders",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] },
+            "body": { "mode": "raw", "raw": "{\n  \"items\": [\n    { \"name\": \"Keyboard\", \"qty\": 1, \"price\": 1499.5 },\n    { \"name\": \"Mouse\", \"qty\": 2, \"price\": 499 }\n  ]\n}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('order placed', () => pm.response.to.have.status(201));", "const j = pm.response.json();", "pm.collectionVariables.set('order_id', j.orderId);", "const rz = j.payment && j.payment.razorpay;", "if (rz) { pm.collectionVariables.set('rzp_order_id', rz.orderId); }" ] } } ]
+        },
+        {
+          "name": "my payments (saves payment_id)",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/payments",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('list ok', () => pm.response.to.have.status(200));", "const j = pm.response.json();", "if (Array.isArray(j) && j[0]) { pm.collectionVariables.set('payment_id', j[0].id); }" ] } } ]
+        },
+        {
+          "name": "payments filtered by order",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/payments?orderId={{order_id}}",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('filter ok', () => pm.response.to.have.status(200));" ] } } ]
+        },
+        {
+          "name": "single payment by id",
+          "request": {
+            "method": "GET",
+            "url": "{{base_url}}/api/payments/{{payment_id}}",
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('payment found', () => pm.response.to.have.status(200));" ] } } ]
+        },
+        {
+          "name": "razorpay verify (razorpay mode only)",
+          "request": {
+            "method": "POST",
+            "url": "{{base_url}}/api/payments/verify",
+            "header": [ { "key": "content-type", "value": "application/json" } ],
+            "auth": { "type": "bearer", "bearer": [ { "key": "token", "value": "{{token}}", "type": "string" } ] },
+            "body": { "mode": "raw", "raw": "{\n  \"razorpay_order_id\": \"{{rzp_order_id}}\",\n  \"razorpay_payment_id\": \"{{rzp_payment_id}}\",\n  \"razorpay_signature\": \"{{rzp_signature}}\"\n}" }
+          },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('verify answered', () => [200, 400].includes(pm.response.code));" ] } } ]
+        }
+      ]
+    },
+    {
+      "name": "6) Monitoring (optional profile)",
+      "item": [
+        {
+          "name": "prometheus ready",
+          "request": { "method": "GET", "url": "{{prometheus_base}}/-/ready" },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('prometheus up', () => pm.response.to.have.status(200));" ] } } ]
+        },
+        {
+          "name": "prometheus targets",
+          "request": { "method": "GET", "url": "{{prometheus_base}}/api/v1/targets" },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('targets ok', () => pm.response.to.have.status(200));", "console.log(pm.response.json().data.activeTargets.map(t => t.labels.job + '=' + t.health));" ] } } ]
+        },
+        {
+          "name": "grafana health",
+          "request": { "method": "GET", "url": "{{grafana_base}}/api/health" },
+          "event": [ { "listen": "test", "script": { "type": "text/javascript", "exec": [ "pm.test('grafana up', () => pm.response.to.have.status(200));" ] } } ]
+        }
+      ]
+    }
+  ]
+}

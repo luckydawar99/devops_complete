@@ -1,0 +1,41 @@
+name: CI-CD
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  # CI: build the app and test it
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cp .env.example .env
+      - run: docker compose up -d --build --wait
+      - run: bash scripts/test-flow.sh
+      - if: failure()
+        run: docker compose logs --tail 50
+
+  # CD: publish images only when tests pass on main
+  publish:
+    needs: test
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo "${{ secrets.GITHUB_TOKEN }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+      - run: cp .env.example .env
+      - run: docker compose build
+      - name: Push images
+        run: |
+          OWNER=$(echo "$GITHUB_REPOSITORY_OWNER" | tr '[:upper:]' '[:lower:]')
+          for s in user-service order-service payment-service admin-service worker; do
+            for tag in "$GITHUB_SHA" latest; do
+              docker tag devops-lab/$s:1.0 ghcr.io/$OWNER/devops-lab-$s:$tag
+              docker push ghcr.io/$OWNER/devops-lab-$s:$tag
+            done
+          done

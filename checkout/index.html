@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Razorpay test checkout</title>
+<style>
+ body{font-family:system-ui,sans-serif;max-width:560px;margin:2rem auto;padding:0 1rem;color:#1b2733}
+ h1{font-size:1.4rem} input,button{font:inherit;padding:.5rem .7rem;margin:.2rem 0;width:100%;box-sizing:border-box}
+ button{background:#12766c;color:#fff;border:0;border-radius:6px;cursor:pointer} button:disabled{opacity:.5}
+ pre{background:#0f1720;color:#e9b872;padding:.8rem;border-radius:6px;white-space:pre-wrap;min-height:6rem}
+ .note{color:#5b6b78;font-size:.9rem}
+</style></head><body>
+<h1>Razorpay test checkout</h1>
+<p class="note">Needs <code>PAYMENT_PROVIDER=razorpay</code> with TEST keys in <code>.env</code>. Test card: 4111 1111 1111 1111, any future expiry, any CVV (check Razorpay test-card docs for OTP/UPI).</p>
+<input id="email" placeholder="email" value="demo@example.com">
+<input id="password" type="password" placeholder="password (min 8)" value="password123">
+<button id="go">Register / login, create order and pay Rs 1500</button>
+<pre id="log"></pre>
+<script src="https://checkout.razorpay.com/v1/checkout.js"></script>
+<script>
+const log = (m) => { document.getElementById('log').textContent += m + '\n'; };
+const api = async (path, opts = {}, token) => {
+  const r = await fetch(path, { ...opts, headers: { 'content-type': 'application/json', ...(token ? { authorization: 'Bearer ' + token } : {}) } });
+  return { status: r.status, body: await r.json().catch(() => ({})) };
+};
+document.getElementById('go').onclick = async () => {
+  const btn = document.getElementById('go'); btn.disabled = true;
+  try {
+    const email = document.getElementById('email').value, password = document.getElementById('password').value;
+    await api('/api/users/register', { method: 'POST', body: JSON.stringify({ name: 'Demo', email, password }) }); // 409 if exists, fine
+    const login = await api('/api/users/login', { method: 'POST', body: JSON.stringify({ email, password }) });
+    const token = login.body.token; if (!token) throw new Error('login failed');
+    log('logged in');
+    const o = await api('/api/orders', { method: 'POST', body: JSON.stringify({ items: [{ name: 'Keyboard', qty: 1, price: 1500 }] }) }, token);
+    if (o.status !== 201) throw new Error('order failed: ' + JSON.stringify(o.body));
+    const rz = o.body.payment && o.body.payment.razorpay;
+    if (!rz) throw new Error('provider is "' + (o.body.payment && o.body.payment.provider) + '", set PAYMENT_PROVIDER=razorpay');
+    log('order ' + o.body.orderId + ' created, razorpay order ' + rz.orderId);
+    new Razorpay({
+      key: rz.keyId, order_id: rz.orderId, amount: rz.amount, currency: rz.currency, name: 'DevOps Lab',
+      handler: async (resp) => {
+        log('checkout success, verifying on server...');
+        const v = await api('/api/payments/verify', { method: 'POST', body: JSON.stringify(resp) }, token);
+        log('verify -> ' + v.status + ' ' + JSON.stringify(v.body));
+        for (let i = 0; i < 15; i++) {
+          const s = await api('/api/orders/' + o.body.orderId, {}, token);
+          log('order status: ' + s.body.status);
+          if (s.body.status !== 'PENDING') break;
+          await new Promise((r) => setTimeout(r, 1000));
+        }
+        btn.disabled = false;
+      },
+      modal: { ondismiss: () => { log('checkout closed'); btn.disabled = false; } },
+    }).open();
+  } catch (e) { log('ERROR: ' + e.message); btn.disabled = false; }
+};
+</script></body></html>
