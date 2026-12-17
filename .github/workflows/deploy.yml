@@ -1,0 +1,42 @@
+name: Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: "commit or branch"
+        default: "main"
+      service:
+        description: "service to deploy, or all"
+        type: choice
+        default: "all"
+        options: [all, user-service, order-service, payment-service, admin-service, worker]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    env:
+      REF: ${{ inputs.ref }}
+      SERVICE: ${{ inputs.service }}
+    steps:
+      - name: SSH setup
+        run: |
+          mkdir -p ~/.ssh
+          echo "${{ secrets.EC2_SSH_KEY }}" > ~/.ssh/id_ed25519
+          chmod 600 ~/.ssh/id_ed25519
+          echo "${{ secrets.EC2_KNOWN_HOSTS }}" > ~/.ssh/known_hosts
+
+      - name: Deploy
+        run: |
+          ssh ${{ secrets.EC2_USER }}@${{ secrets.EC2_HOST }} "bash -s -- '$REF' '$SERVICE'" <<'END'
+          set -e
+          cd ~/devops_complete
+          git fetch origin
+          git checkout --detach "origin/$1" 2>/dev/null || git checkout --detach "$1"
+          if [ "$2" = all ]; then
+            docker compose up -d --build --wait
+          else
+            docker compose up -d --build --wait --no-deps "$2"
+          fi
+          docker compose exec -T nginx nginx -s reload </dev/null
+          END
